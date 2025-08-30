@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Aries Gp Control</title>
+<style>
+  body{font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,'Helvetica Neue',Arial;margin:8px;background:#f7fafc;color:#0f172a}
+  .container{max-width:720px;margin:0 auto;padding:10px}
+  h1{font-size:18px;margin:6px 0}
+  label{font-size:13px;display:block;margin-top:8px}
+  input[type=text], textarea, select{width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;background:white}
+  button{padding:10px 12px;border-radius:8px;border:0;background:#1e40af;color:white;font-weight:600;margin-top:8px}
+  .row{display:flex;gap:8px}
+  .small{font-size:12px;color:#475569}
+  .status{margin-top:10px;padding:10px;background:#fff;border:1px solid #e2e8f0;border-radius:6px;min-height:60px}
+  .btn-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:8px}
+  .btn-quick{background:#065f46;padding:8px;border-radius:6px;color:#fff;border:0}
+  .danger{background:#b91c1c}
+  footer{font-size:12px;color:#64748b;margin-top:10px}
+  @media (max-width:420px){ .row{flex-direction:column} .btn-grid{grid-template-columns:repeat(1,1fr)} }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>Aries Gp — Remote Control</h1>
+  <div class="small">Offline-capable controller for your Aries Gp robot. All scripts must start with the access code <strong>777</strong>.</div>
+
+  <label>Robot IP (include port, e.g. 192.168.1.50:8080)</label>
+  <input id="robotIp" type="text" placeholder="192.168.1.50:8080"/>
+
+  <div class="row">
+    <div style="flex:1">
+      <label>Quick SAY</label>
+      <input id="sayText" type="text" placeholder="Hello Master Andy"/>
+      <button id="sayBtn">SAY</button>
+    </div>
+    <div style="width:140px">
+      <label>Play on phone?</label>
+      <select id="playMode"><option value="robot">Robot only</option><option value="both">Robot + Phone</option></select>
+    </div>
+  </div>
+
+  <div style="margin-top:8px">
+    <label>Quick Actions</label>
+    <div class="btn-grid">
+      <button class="btn-quick" data-cmd="READ_BIBLE John 3:16">READ BIBLE: John 3:16</button>
+      <button class="btn-quick" data-cmd="GRANT LIVE_STREAM">GRANT LIVE</button>
+      <button class="btn-quick" data-cmd="GRANT TIKTOK">GRANT TIKTOK</button>
+      <button class="btn-quick" data-cmd="PLAY live">PLAY LIVE</button>
+    </div>
+  </div>
+
+  <label style="margin-top:10px">Custom Script (first line will be auto-filled with 777)</label>
+  <textarea id="scriptArea" rows="8" placeholder="SAY Hello Master Andy\nREAD_BIBLE John 3:16"></textarea>
+  <div style="margin-top:8px" class="row">
+    <button id="sendScript">Send Script</button>
+    <button id="saveFile" style="background:#111827">Save to watch_commands.txt (offline)</button>
+    <button id="clear" style="background:#64748b">Clear</button>
+  </div>
+
+  <div style="margin-top:10px">
+    <label>Safety (filtered locally):</label>
+    <div class="small">The UI blocks common harmful terms before sending. Aries Gp itself enforces morality and will refuse dangerous commands.</div>
+  </div>
+
+  <div class="status" id="status">Status: idle</div>
+
+  <footer>
+    Open this page on your phone or Ztfit Ultra browser. Make sure the robot and this device are on the same Wi‑Fi. The page stores the robot IP locally.
+  </footer>
+</div>
+
+<script>
+(function(){
+  const robotIpInput = document.getElementById('robotIp');
+  const statusEl = document.getElementById('status');
+  const scriptArea = document.getElementById('scriptArea');
+  const playMode = document.getElementById('playMode');
+
+  // load saved ip
+  try{ const ip = localStorage.getItem('aries_gp_ip'); if(ip) robotIpInput.value = ip; }catch(e){}
+
+  function setStatus(t){ statusEl.textContent = 'Status: ' + t; }
+
+  function safeCheck(text){
+    // local safety filter: block words that imply harm, takeover, violence
+    const banned = ['kill','harm','destroy','take over','overthrow','assassin','bomb','terror','genocide','nuke','suicide','harm people','oppress'];
+    const low = text.toLowerCase();
+    for(const b of banned){ if(low.includes(b)) return {ok:false, reason: 'Blocked unsafe term: '+b}; }
+    return {ok:true};
+  }
+
+  async function postScript(ip, scriptLines){
+    const url = 'http://' + ip + '/run_script';
+    const body = { script: scriptLines.join('\\n') };
+    try{
+      setStatus('Sending script to ' + ip + ' ...');
+      const resp = await fetch(url, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
+      const data = await resp.json();
+      setStatus('Robot response: ' + (data.result || data.error || 'no result'));
+      return data;
+    }catch(err){
+      setStatus('Error sending to robot: ' + err.message);
+      return { error: err.message };
+    }
+  }
+
+  function speakOnPhone(text){
+    if(!('speechSynthesis' in window)) return;
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'en-US';
+    u.rate = 1.0;
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(u);
+  }
+
+  // Quick SAY
+  document.getElementById('sayBtn').addEventListener('click', async ()=>{
+    const txt = document.getElementById('sayText').value.trim();
+    if(!txt){ setStatus('Type a phrase to say'); return; }
+    const check = safeCheck(txt);
+    if(!check.ok){ setStatus(check.reason); return; }
+    const ip = robotIpInput.value.trim(); if(ip) localStorage.setItem('aries_gp_ip', ip);
+    const script = ['777','SAY ' + txt];
+    if(!ip){ setStatus('No robot IP set — saving to offline file'); saveOffline(script); return; }
+    const res = await postScript(ip, script);
+    if(playMode.value === 'both' && res && res.result){ speakOnPhone(res.result); }
+  });
+
+  // quick action buttons
+  document.querySelectorAll('.btn-quick').forEach(b=>{
+    b.addEventListener('click', async ()=>{
+      const cmd = b.getAttribute('data-cmd');
+      const check = safeCheck(cmd);
+      if(!check.ok){ setStatus(check.reason); return; }
+      const ip = robotIpInput.value.trim(); if(ip) localStorage.setItem('aries_gp_ip', ip);
+      const script = ['777', cmd];
+      if(!ip){ setStatus('No robot IP set — saving to offline file'); saveOffline(script); return; }
+      const res = await postScript(ip, script);
+      if(playMode.value === 'both' && res && res.result){ speakOnPhone(res.result); }
+    });
+  });
+
+  // send custom script
+  document.getElementById('sendScript').addEventListener('click', async ()=>{
+    const raw = scriptArea.value.split('\\n').map(s=>s.trim()).filter(s=>s.length>0);
+    if(!raw.length){ setStatus('Script empty'); return; }
+    // auto-prepend code 777 if not present
+    if(raw[0] !== '777') raw.unshift('777');
+    const joined = raw.join('\\n');
+    const check = safeCheck(joined);
+    if(!check.ok){ setStatus(check.reason); return; }
+    const ip = robotIpInput.value.trim(); if(ip) localStorage.setItem('aries_gp_ip', ip);
+    if(!ip){ saveOffline(raw); setStatus('No robot IP set — saved offline'); return; }
+    const res = await postScript(ip, raw);
+    if(playMode.value === 'both' && res && res.result){ speakOnPhone(res.result); }
+  });
+
+  // save offline file
+  function saveOffline(lines){
+    const content = lines.join('\\n');
+    // instruct user how to copy content to watch_commands.txt on robot (can't write from browser to robot filesystem)
+    navigator.clipboard && navigator.clipboard.writeText(content).then(()=>{
+      setStatus('Script copied to clipboard. Paste into watch_commands.txt on robot.');
+    }).catch(()=>{
+      setStatus('Please copy this script and save as watch_commands.txt on the robot.');
+    });
+  }
+
+  document.getElementById('saveFile').addEventListener('click', ()=>{
+    const raw = scriptArea.value.split('\\n').map(s=>s.trim()).filter(s=>s.length>0);
+    if(raw[0] !== '777') raw.unshift('777');
+    saveOffline(raw);
+  });
+
+  document.getElementById('clear').addEventListener('click', ()=>{ scriptArea.value = ''; setStatus('Cleared'); });
+
+})();</script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+speechrecognition
+opencv-python
+face-recognition
+pyttsx3
+pillow
